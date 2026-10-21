@@ -39,8 +39,10 @@ import {
   FaClock,
   FaHdd,
   FaTag,
-  FaExchangeAlt
+  FaExchangeAlt,
+  FaCode
 } from "react-icons/fa";
+import * as contentService from "bindings/github.com/liteldev/LeviLauncher/internal/app/contentservice";
 import {
   DeletePack,
   TransferPackToVersion,
@@ -389,6 +391,40 @@ export default function PackListPage({ kind }: { kind: "resource" | "behavior" }
                 </Button>
                 <Tooltip>
                   <Button
+                    variant={"secondary"}
+                    onPress={async () => {
+                      try {
+                        const fn = (contentService as any).SyncDevelopmentPacks;
+                        if (typeof fn === "function") {
+                          const res = await fn(currentVersionName, false);
+                          if (res) {
+                            toast("Error", { description: res, variant: "danger" });
+                          } else {
+                            toast(t("common.success") || "Éxito", {
+                              description: "Packs sincronizados a estándar para Minecraft",
+                              variant: "success",
+                            });
+                            await refreshAll(true);
+                          }
+                        }
+                      } catch (e) {
+                        toast("Error", { description: String(e), variant: "danger" });
+                      }
+                    }}
+                    className={cn(
+                      "rounded-full",
+                      "bg-surface-secondary text-foreground dark:text-zinc-200 font-medium",
+                    )}
+                  >
+                    <FaSync />
+                    <span>Sincronizar Dev</span>
+                  </Button>
+                  <Tooltip.Content>
+                    Pasa todos los paquetes de desarrollo a estándar para que Minecraft los lea
+                  </Tooltip.Content>
+                </Tooltip>
+                <Tooltip>
+                  <Button
                     isIconOnly
                     aria-label={t("common.select_mode")}
                     onPress={selection.toggleSelectMode}
@@ -597,9 +633,51 @@ export default function PackListPage({ kind }: { kind: "resource" | "behavior" }
                     ...(p.version
                       ? [{ key: "version", icon: <FaTag className="text-muted" />, value: p.version, title: t("contentpage.version") }]
                       : []),
+                    ...((p.isDevelopment || p.path?.toLowerCase().includes("development_"))
+                      ? [{ key: "dev", icon: <FaCode className="text-amber-500" />, value: "Dev", title: isResource ? "Paquete en development_resource_packs" : "Paquete en development_behavior_packs" }]
+                      : []),
                   ]}
                   actions={
                     <div className="flex gap-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
+                            {(p.isDevelopment || p.path?.toLowerCase().includes("development_")) && (
+                              <Tooltip>
+                                <Button
+                                  isIconOnly
+                                  aria-label="Pasar a paquete estándar"
+                                  size="sm"
+                                  variant={"secondary"}
+                                  onClick={(event) => event.stopPropagation()}
+                                  onPress={async () => {
+                                    try {
+                                      const fn = (contentService as any).ConvertPackToStandard;
+                                      if (typeof fn === "function") {
+                                        const res = await fn(currentVersionName, p.path, false);
+                                        if (res) {
+                                          toast("Error", { description: res, variant: "danger" });
+                                        } else {
+                                          toast(t("common.success") || "Éxito", {
+                                            description: "Convertido a estándar para que Minecraft lo lea",
+                                            variant: "success",
+                                          });
+                                          await refreshAll(true);
+                                        }
+                                      }
+                                    } catch (e) {
+                                      toast("Error", { description: String(e), variant: "danger" });
+                                    }
+                                  }}
+                                  className={cn(
+                                    "rounded-full",
+                                    "bg-emerald-50 hover:bg-emerald-100 text-emerald-600 dark:bg-emerald-900/30 dark:hover:bg-emerald-900/50",
+                                  )}
+                                >
+                                  <FaExchangeAlt size={13} />
+                                </Button>
+                                <Tooltip.Content>
+                                  Pasar a estándar (para que el juego lo lea)
+                                </Tooltip.Content>
+                              </Tooltip>
+                            )}
                             <Tooltip>
                               <Button
                                 isIconOnly

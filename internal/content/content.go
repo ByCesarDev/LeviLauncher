@@ -356,6 +356,26 @@ func ReadPackInfoFromDir(dir string) types.PackInfo {
 	if dir == "" {
 		return types.PackInfo{}
 	}
+	lower := strings.ToLower(filepath.ToSlash(dir))
+	if strings.HasSuffix(lower, ".mcpack") || strings.HasSuffix(lower, ".zip") {
+		var mf packages.RawManifest
+		if zr, err := zip.OpenReader(dir); err == nil {
+			defer zr.Close()
+			for _, f := range zr.File {
+				clean := filepath.ToSlash(f.Name)
+				if strings.EqualFold(clean, "manifest.json") || strings.HasSuffix(strings.ToLower(clean), "/manifest.json") {
+					if rc, err := f.Open(); err == nil {
+						if b, err := io.ReadAll(rc); err == nil {
+							_ = json.Unmarshal(utils.JsonCompatBytes(b), &mf)
+						}
+						_ = rc.Close()
+					}
+					break
+				}
+			}
+		}
+		return mf.ReadPackInfo(dir)
+	}
 	target := findManifestDir(dir)
 	if target == "" {
 		target = dir
@@ -364,12 +384,7 @@ func ReadPackInfoFromDir(dir string) types.PackInfo {
 	if b, err := os.ReadFile(filepath.Join(target, "manifest.json")); err == nil {
 		_ = json.Unmarshal(utils.JsonCompatBytes(b), &mf)
 	}
-	info := mf.ReadPackInfo(target)
-	lower := strings.ToLower(filepath.ToSlash(target))
-	if strings.Contains(lower, "development_resource_packs") || strings.Contains(lower, "development_behavior_packs") || strings.Contains(lower, "development_skin_packs") {
-		info.IsDevelopment = true
-	}
-	return info
+	return mf.ReadPackInfo(target)
 }
 
 func IsMcpackSkinPack(data []byte) bool {

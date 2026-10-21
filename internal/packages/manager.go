@@ -1,7 +1,9 @@
 package packages
 
 import (
+	"archive/zip"
 	"encoding/base64"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -63,24 +65,46 @@ func scanPackManifests(resourcePacksDir, behaviorPacksDir string, skinPacksDirs 
 		}
 
 		for _, e := range entries {
+			startPath := filepath.Join(dir, e.Name())
+			lower := strings.ToLower(e.Name())
+
 			if !e.IsDir() {
+				if strings.HasSuffix(lower, ".mcpack") || strings.HasSuffix(lower, ".zip") {
+					raw := parseZipRawManifest(startPath)
+					if raw == nil {
+						base := strings.TrimSuffix(e.Name(), filepath.Ext(e.Name()))
+						raw = &RawManifest{}
+						raw.Header.Name = base
+						raw.Header.Description = "Archivo de paquete (" + filepath.Ext(e.Name()) + ")"
+					}
+					visit(startPath, raw.packType(defaultType), raw, isDev)
+				}
 				continue
 			}
-			startPath := filepath.Join(dir, e.Name())
 
 			packPath := findPackRoot(startPath, 0)
 			if packPath == "" {
+				if isDev {
+					raw := &RawManifest{}
+					raw.Header.Name = e.Name()
+					raw.Header.Description = "Carpeta sin manifest.json"
+					visit(startPath, defaultType, raw, isDev)
+				}
 				continue
 			}
 
 			b, err := os.ReadFile(filepath.Join(packPath, "manifest.json"))
-			if err != nil {
+			var raw RawManifest
+			if err != nil || json.Unmarshal(utils.JsonCompatBytes(b), &raw) != nil {
+				if isDev {
+					raw = RawManifest{}
+					raw.Header.Name = e.Name()
+					raw.Header.Description = "Error al leer manifest.json"
+					visit(packPath, defaultType, &raw, isDev)
+				}
 				continue
 			}
-			var raw RawManifest
-			if json.Unmarshal(utils.JsonCompatBytes(b), &raw) == nil {
-				visit(packPath, raw.packType(defaultType), &raw, isDev)
-			}
+			visit(packPath, raw.packType(defaultType), &raw, isDev)
 		}
 	}
 
@@ -130,16 +154,20 @@ func findPackRoot(current string, depth int) string {
 	return ""
 }
 
-func (raw *RawManifest) packType(kind PackType) PackType {
+func (raw *RawManifest) packType(defaultType PackType) PackType {
+	kind := defaultType
 	for _, mod := range raw.Modules {
-		switch strings.ToLower(mod.Type) {
+		switch strings.ToLower(strings.TrimSpace(mod.Type)) {
 		case "resources":
 			kind = PackTypeResources
-		case "data":
+		case "data", "client_data", "script", "javascript":
 			kind = PackTypeBehavior
 		case "skin_pack":
 			kind = PackTypeSkins
 		}
+	}
+	if kind == PackTypeInvalid {
+		kind = defaultType
 	}
 	return kind
 }
@@ -205,6 +233,8 @@ func formatPackVersion(value any) string {
 
 // ReadPackInfo enriches the parsed manifest with its display texts and icon.
 func (mf *RawManifest) ReadPackInfo(dir string) types.PackInfo {
+	lower := strings.ToLower(filepath.ToSlash(dir))
+	isArchive := strings.HasSuffix(lower, ".mcpack") || strings.HasSuffix(lower, ".zip")
 	info := types.PackInfo{
 		Path:             dir,
 		Name:             strings.TrimSpace(mf.Header.Name),
@@ -212,7 +242,7 @@ func (mf *RawManifest) ReadPackInfo(dir string) types.PackInfo {
 		Version:          formatPackVersion(mf.Header.Version),
 		MinEngineVersion: formatPackVersion(mf.Header.MinEngineVersion),
 	}
-	if info.Name == "pack.name" || info.Description == "pack.description" {
+	if !isArchive && (info.Name == "pack.name" || info.Description == "pack.description") {
 		texts := ReadPackTexts(dir)
 		if v, ok := texts[info.Name]; info.Name == "pack.name" && ok {
 			info.Name = strings.TrimSpace(v)
@@ -221,10 +251,17 @@ func (mf *RawManifest) ReadPackInfo(dir string) types.PackInfo {
 			info.Description = strings.TrimSpace(v)
 		}
 	}
-	if b, err := os.ReadFile(filepath.Join(dir, "pack_icon.png")); err == nil {
+	if info.Name == "" || info.Name == "pack.name" {
+		base := filepath.Base(dir)
+		info.Name = strings.TrimSuffix(base, filepath.Ext(base))
+	}
+	if isArchive {
+		if icon := readZipPackIcon(dir); icon != "" {
+			info.IconDataUrl = icon
+		}
+	} else if b, err := os.ReadFile(filepath.Join(dir, "pack_icon.png")); err == nil {
 		info.IconDataUrl = "data:image/png;base64," + base64.StdEncoding.EncodeToString(b)
 	}
-	lower := strings.ToLower(filepath.ToSlash(dir))
 	if strings.Contains(lower, "development_resource_packs") || strings.Contains(lower, "development_behavior_packs") || strings.Contains(lower, "development_skin_packs") {
 		info.IsDevelopment = true
 	}
@@ -321,4 +358,62 @@ func ParseVersion(v interface{}) []int {
 		return res
 	}
 	return nil
+}
+
+
+func parseZipRawManifest(zipPath string) *RawManifest {
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return nil
+	}
+	defer zr.Close()
+
+	var manifestFile *zip.File
+	for _, f := range zr.File {
+		clean := filepath.ToSlash(f.Name)
+		if strings.EqualFold(clean, "manifest.json") || strings.HasSuffix(strings.ToLower(clean), "/manifest.json") {
+			manifestFile = f
+			break
+		}
+	}
+	if manifestFile == nil {
+		return nil
+	}
+	rc, err := manifestFile.Open()
+	if err != nil {
+		return nil
+	}
+	defer rc.Close()
+
+	b, err := io.ReadAll(rc)
+	if err != nil {
+		return nil
+	}
+	var raw RawManifest
+	if err := json.Unmarshal(utils.JsonCompatBytes(b), &raw); err != nil {
+		return nil
+	}
+	return &raw
+}
+
+func readZipPackIcon(zipPath string) string {
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return ""
+	}
+	defer zr.Close()
+
+	for _, f := range zr.File {
+		clean := filepath.ToSlash(f.Name)
+		if strings.EqualFold(clean, "pack_icon.png") || strings.HasSuffix(strings.ToLower(clean), "/pack_icon.png") {
+			if rc, err := f.Open(); err == nil {
+				b, readErr := io.ReadAll(rc)
+				_ = rc.Close()
+				if readErr == nil && len(b) > 0 {
+					return "data:image/png;base64," + base64.StdEncoding.EncodeToString(b)
+				}
+			}
+		}
+	}
+	return ""
 }

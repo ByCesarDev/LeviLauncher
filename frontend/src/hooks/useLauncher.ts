@@ -21,6 +21,7 @@ import * as modsService from "bindings/github.com/liteldev/LeviLauncher/internal
 import * as versionService from "bindings/github.com/liteldev/LeviLauncher/internal/app/versionservice";
 import * as userService from "bindings/github.com/liteldev/LeviLauncher/internal/app/userservice";
 import { getPlayerGamertagMap, listPlayers, resolveContentPath } from "@/utils/content";
+import { countDirectories } from "@/utils/fs";
 import { ROUTES } from "@/constants/routes";
 import { normalizePackageType } from "@/utils/packageType";
 
@@ -948,11 +949,13 @@ export const useLauncher = (args: any) => {
       }
       const roots = await contentService.GetContentRoots(name);
       const safe: any = roots || {};
-      const [resourcePacks, behaviorPacks] = await Promise.all([
-        countDir(safe.resourcePacks),
-        countDir(safe.behaviorPacks),
+      const [resNorm, resDev, bpNorm, bpDev] = await Promise.all([
+        countDirectories(safe.resourcePacks, true),
+        countDirectories(safe.developmentResourcePacks || "", true),
+        countDirectories(safe.behaviorPacks, true),
+        countDirectories(safe.developmentBehaviorPacks || "", true),
       ]);
-      const shared = { resourcePacks, behaviorPacks };
+      const shared = { resourcePacks: resNorm + resDev, behaviorPacks: bpNorm + bpDev };
 
       if (safe.packageType === "uwp" || !safe.usersRoot) {
         setContentCounts({ ...shared, ...(await countForPlayer(name, safe, "")) });
