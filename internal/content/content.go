@@ -364,7 +364,12 @@ func ReadPackInfoFromDir(dir string) types.PackInfo {
 	if b, err := os.ReadFile(filepath.Join(target, "manifest.json")); err == nil {
 		_ = json.Unmarshal(utils.JsonCompatBytes(b), &mf)
 	}
-	return mf.ReadPackInfo(target)
+	info := mf.ReadPackInfo(target)
+	lower := strings.ToLower(filepath.ToSlash(target))
+	if strings.Contains(lower, "development_resource_packs") || strings.Contains(lower, "development_behavior_packs") || strings.Contains(lower, "development_skin_packs") {
+		info.IsDevelopment = true
+	}
+	return info
 }
 
 func IsMcpackSkinPack(data []byte) bool {

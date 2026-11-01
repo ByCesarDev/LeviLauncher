@@ -30,19 +30,23 @@ type RawManifest struct {
 
 func (PackManager) LoadPacksForVersion(_ string, resourcePacksDir, behaviorPacksDir string, skinPacksDirs ...string) ([]Pack, error) {
 	packs := []Pack{}
-	scanPackManifests(resourcePacksDir, behaviorPacksDir, skinPacksDirs, func(dir string, kind PackType, raw *RawManifest) {
-		packs = append(packs, Pack{Path: dir, Manifest: raw.packManifest(dir, kind)})
+	scanPackManifests(resourcePacksDir, behaviorPacksDir, skinPacksDirs, func(dir string, kind PackType, raw *RawManifest, isDev bool) {
+		manifest := raw.packManifest(dir, kind)
+		manifest.IsDevelopment = isDev
+		packs = append(packs, Pack{Path: dir, Manifest: manifest, IsDevelopment: isDev})
 	})
 	return packs, nil
 }
 
 func (PackManager) LoadPackDetails(kind PackType, resourcePacksDir, behaviorPacksDir string, skinPacksDirs ...string) []types.PackListEntry {
 	entries := []types.PackListEntry{}
-	scanPackManifests(resourcePacksDir, behaviorPacksDir, skinPacksDirs, func(dir string, found PackType, raw *RawManifest) {
+	scanPackManifests(resourcePacksDir, behaviorPacksDir, skinPacksDirs, func(dir string, found PackType, raw *RawManifest, isDev bool) {
 		if found != kind {
 			return
 		}
-		entry := types.PackListEntry{PackInfo: raw.ReadPackInfo(dir)}
+		info := raw.ReadPackInfo(dir)
+		info.IsDevelopment = isDev || info.IsDevelopment
+		entry := types.PackListEntry{PackInfo: info}
 		if stat, err := os.Stat(dir); err == nil {
 			entry.ModTime = stat.ModTime().Unix()
 		}
@@ -51,8 +55,8 @@ func (PackManager) LoadPackDetails(kind PackType, resourcePacksDir, behaviorPack
 	return entries
 }
 
-func scanPackManifests(resourcePacksDir, behaviorPacksDir string, skinPacksDirs []string, visit func(string, PackType, *RawManifest)) {
-	scanDir := func(dir string, defaultType PackType) {
+func scanPackManifests(resourcePacksDir, behaviorPacksDir string, skinPacksDirs []string, visit func(string, PackType, *RawManifest, bool)) {
+	scanDir := func(dir string, defaultType PackType, isDev bool) {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			return
@@ -75,15 +79,29 @@ func scanPackManifests(resourcePacksDir, behaviorPacksDir string, skinPacksDirs 
 			}
 			var raw RawManifest
 			if json.Unmarshal(utils.JsonCompatBytes(b), &raw) == nil {
-				visit(packPath, raw.packType(defaultType), &raw)
+				visit(packPath, raw.packType(defaultType), &raw, isDev)
 			}
 		}
 	}
 
-	scanDir(resourcePacksDir, PackTypeResources)
-	scanDir(behaviorPacksDir, PackTypeBehavior)
+	scanDir(resourcePacksDir, PackTypeResources, false)
+	if resourcePacksDir != "" {
+		devRes := filepath.Join(filepath.Dir(resourcePacksDir), "development_resource_packs")
+		scanDir(devRes, PackTypeResources, true)
+	}
+
+	scanDir(behaviorPacksDir, PackTypeBehavior, false)
+	if behaviorPacksDir != "" {
+		devBp := filepath.Join(filepath.Dir(behaviorPacksDir), "development_behavior_packs")
+		scanDir(devBp, PackTypeBehavior, true)
+	}
+
 	for _, dir := range skinPacksDirs {
-		scanDir(dir, PackTypeSkins)
+		scanDir(dir, PackTypeSkins, false)
+		if dir != "" {
+			devSkins := filepath.Join(filepath.Dir(dir), "development_skin_packs")
+			scanDir(devSkins, PackTypeSkins, true)
+		}
 	}
 }
 
@@ -205,6 +223,10 @@ func (mf *RawManifest) ReadPackInfo(dir string) types.PackInfo {
 	}
 	if b, err := os.ReadFile(filepath.Join(dir, "pack_icon.png")); err == nil {
 		info.IconDataUrl = "data:image/png;base64," + base64.StdEncoding.EncodeToString(b)
+	}
+	lower := strings.ToLower(filepath.ToSlash(dir))
+	if strings.Contains(lower, "development_resource_packs") || strings.Contains(lower, "development_behavior_packs") || strings.Contains(lower, "development_skin_packs") {
+		info.IsDevelopment = true
 	}
 	return info
 }
